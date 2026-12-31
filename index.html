@@ -6,6 +6,16 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <title>Comprobantes</title>
+<meta name="theme-color" content="#14256b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Comprobantes">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-apple-180.png">
+<script>
+// En iPhone, «Agregar a inicio» guarda la dirección tal como está, con su llave; con el manifest la perdería
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (!IOS) document.head.insertAdjacentHTML('beforeend', '<link rel="manifest" href="manifest.webmanifest">');
+</script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
 <style>
 *{box-sizing:border-box}
@@ -37,6 +47,7 @@ a.gran{display:flex;align-items:center;justify-content:center}
 @media(prefers-reduced-motion:reduce){.gira{animation-duration:4s}}
 input[type=text]{width:100%;min-height:54px;padding:0 14px;border:1px solid #8791ab;border-radius:8px;font-size:20px}
 label{display:grid;gap:4px;font-weight:600}
+.inst{padding:16px 18px;border:1px solid #c5ccdc;border-radius:10px;display:grid;gap:10px}
 </style>
 </head>
 <body>
@@ -47,7 +58,11 @@ label{display:grid;gap:4px;font-weight:600}
 <script>
 // Aquí no hay nombres, montos ni llaves: todo llega del script cuando el link trae la llave correcta.
 const API = 'https://script.google.com/macros/s/AKfycbxumTXpYOMAWOWtiNtz89tKQWHFpMBLjr0pamoOp8_bIxLS-LTOk1xgLRru98adXvV4vw/exec';
-const P = new URLSearchParams(location.hash.slice(1)), K = P.get('k') || '', PRUEBA = P.get('prueba') === '1';
+const P = new URLSearchParams(location.hash.slice(1)), PRUEBA = P.get('prueba') === '1';
+// La llave se recuerda en este celular para poder entrar desde el ícono. La del link que se acaba de abrir manda.
+const memo = { lee() { try { return localStorage.getItem('llave') || ''; } catch (e) { return ''; } }, pon(k) { try { localStorage.setItem('llave', k); } catch (e) {} } };
+let K = P.get('k') || memo.lee();
+const APP = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const v = document.getElementById('v'), inp = document.getElementById('archivo');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }), pesos = x => fmt.format(x);
@@ -65,7 +80,8 @@ const yLista = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' y 
 let S = { personas: [], todos: [], titulo: '', prov: '' }, cola = [], hechos = [], act = null;
 const nombre = i => (S.todos[i] || {}).nombre || '';
 const persona = i => S.personas.find(p => p.i === i);
-const pinta = h => { v.innerHTML = h; scrollTo(0, 0); };
+let enInicio = false, instalar = null;   // instalar: el permiso que da Android para mostrar el botón
+const pinta = h => { enInicio = false; v.innerHTML = h; scrollTo(0, 0); };
 const caja = (cl, t, x) => `<div class="caja ${cl}"><p class="t">${t}</p>${x ? `<p style="margin-top:6px">${x}</p>` : ''}</div>`;
 const como = p => p.revisar && p.falta ? ['Por revisar', 'cred'] : !p.falta ? ['Completo', 'ok'] : p.lleva ? ['Faltan ' + pesos(p.falta), 'cred'] : ['Falta', 'cred'];
 
@@ -73,7 +89,13 @@ function inicio(aviso) {
   const falta = S.personas.filter(p => p.falta).length;
   pinta(`${aviso || ''}<h1>${!S.personas.length || falta ? 'Pagos a ' + esc(S.prov) : 'Todos los pagos están completos'}</h1>
   <div class="pila"><button type="button" class="gran" data-a="elegir">Subir comprobante</button><p class="nota">Captura, foto o PDF. No tienes que escribir nada. Puedes elegir varios a la vez.</p></div>
-  ${S.personas.length ? `<div>${S.personas.map(p => { const c = como(p); return `<div class="fila"><div><p class="m">${esc(p.nombre)}</p><p class="nota">${pesos(p.toca)}</p></div><span class="m ${c[1]}">${c[0]}</span></div>`; }).join('')}</div>` : '<p class="nota">Todavía no hay montos de este mes. Si ya pagaste, puedes subir tu comprobante desde ahora.</p>'}`);
+  ${S.personas.length ? `<div>${S.personas.map(p => { const c = como(p); return `<div class="fila"><div><p class="m">${esc(p.nombre)}</p><p class="nota">${pesos(p.toca)}</p></div><span class="m ${c[1]}">${c[0]}</span></div>`; }).join('')}</div>` : '<p class="nota">Todavía no hay montos de este mes. Si ya pagaste, puedes subir tu comprobante desde ahora.</p>'}${vInstalar()}`);
+  enInicio = true;
+}
+function vInstalar() {
+  if (APP || PRUEBA) return '';
+  if (instalar) return `<div class="inst"><p class="m">Tenlo como app en tu celular</p><p class="nota">Entras desde el ícono, sin buscar el link. También sale en «Compartir» para mandar aquí tus capturas.</p><button type="button" class="gran dos" data-a="instalar">Instalar</button></div>`;
+  return IOS ? `<div class="inst"><p class="m">Tenlo como app en tu iPhone</p><p class="nota">En Safari, toca el botón de compartir y luego «Agregar a inicio». Hazlo desde esta pantalla, para que guarde tu link.</p></div>` : '';
 }
 const espera = t => pinta(`<div class="pila" style="justify-items:center;text-align:center;padding:48px 0"><div class="gira"></div><p class="m">${esc(t)}</p><p class="nota">Puede tardar unos segundos. No cierres la página.</p></div>`);
 
@@ -188,6 +210,9 @@ document.addEventListener('click', ev => {
   if (d.a === 'elegir') { act = null; cambio = false; inp.value = ''; return inp.click(); }
   if (d.a === 'otraFoto') { cambio = true; inp.value = ''; return inp.click(); }
   if (d.a === 'montoMano') { const m = numero('mMonto'); if (!m) return document.getElementById('mMonto').focus(); return siguiente({ monto: m }); }
+  if (d.a === 'usarLink') return usarLink();
+  if (d.a === 'abrir') return abrir();
+  if (d.a === 'instalar') { const i = instalar; instalar = null; i.prompt(); return i.userChoice.then(() => { if (enInicio) inicio(); }); }
   if (d.a === 'conforme') return siguiente({ conforme: true });
   if (d.a === 'reintentar') return siguiente();
   if (d.a === 'saltar') { act = null; return siguiente(); }
@@ -203,8 +228,45 @@ inp.addEventListener('change', () => {
   empezar(inp.files);
 });
 document.getElementById('avisoPrueba').hidden = !PRUEBA;
-if (!K) pinta(caja('mal', 'Al link le falta una parte', 'Ábrelo directo desde el mensaje del grupo.'));
-else srv('estado').then(s => { S = s; document.getElementById('titulo').textContent = s.titulo; inicio(); }).catch(e => pinta(caja('mal', 'No se pudo abrir', esc(e.message || e) + '.')));
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); instalar = e; if (enInicio) inicio(); });
+addEventListener('appinstalled', () => { instalar = null; if (enInicio) inicio(caja('bien', 'Listo, ya quedó instalada', 'Busca el ícono de Comprobantes en tu celular.')); });
+// Al regresar a la app se actualiza cómo va cada quien
+document.addEventListener('visibilitychange', () => { if (!document.hidden && enInicio && K) srv('estado').then(s => { S = s; if (enInicio) inicio(); }).catch(() => {}); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+function pedirLink(aviso) {
+  pinta(`${aviso || ''}<h1>Pega el link del grupo</h1><p>Solo se hace una vez. Está en el mensaje de WhatsApp de los pagos.</p><label>Link<input type="text" id="mLink" autocapitalize="off" autocomplete="off" placeholder="https://…"></label><button type="button" class="gran" data-a="usarLink">Entrar</button><p class="cred" id="lMsg" role="status"></p>`);
+}
+function usarLink() {
+  const m = /[#&?]k=([\w-]{16,})/.exec(document.getElementById('mLink').value);
+  if (!m) { document.getElementById('lMsg').textContent = 'Ese no es el link completo. Cópialo otra vez del mensaje.'; return; }
+  K = m[1]; abrir();
+}
+/** Lo que se mandó desde «Compartir» en otra app. */
+async function compartidos() {
+  try {
+    const c = await caches.open('compartidos'), l = [];
+    for (const q of await c.keys()) { const r = await c.match(q), b = await r.blob(), t = r.headers.get('content-type'); l.push(new File([b], decodeURIComponent(r.headers.get('x-nombre')), { type: t === 'application/octet-stream' ? '' : t })); }
+    await caches.delete('compartidos');
+    return l;
+  } catch (e) { return []; }
+}
+async function abrir() {
+  if (!K) return pedirLink();
+  try { S = await srv('estado'); }
+  catch (e) {
+    const mala = /ya no sirve/.test(e.message);
+    return mala ? pedirLink(caja('mal', 'Este link ya cambió', 'Abre el nuevo desde el grupo o pégalo aquí.')) : pinta(caja('mal', 'No se pudo abrir', esc(e.message || e) + '.') + '<button type="button" class="gran" data-a="abrir">Intentar otra vez</button>');
+  }
+  memo.pon(K);
+  if (IOS && !APP && !P.get('k')) history.replaceState(null, '', location.pathname + '#k=' + K);   // para que «Agregar a inicio» la guarde
+  document.getElementById('titulo').textContent = S.titulo;
+  const l = new URLSearchParams(location.search).get('compartido') ? await compartidos() : [];
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+  if (l.length) empezar(l); else inicio();
+}
+addEventListener('hashchange', () => location.reload());
+abrir();
 </script>
 </body>
 </html>
