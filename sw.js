@@ -1,6 +1,6 @@
 // Guarda la pantalla para que la app abra rápido y recibe lo que se comparte desde otras apps.
 // Los datos nunca se guardan aquí: siempre se piden al script.
-const CAJA = 'pantalla-1', ENTRADA = 'compartidos';
+const CAJA = 'pantalla-2', ENTRADA = 'compartidos';
 const BASE = ['./', 'manifest.webmanifest', 'icono-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CAJA).then(c => c.addAll(BASE))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
@@ -12,6 +12,19 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || e.request.mode !== 'navigate') return;
   // Primero la versión nueva; si no hay internet, la guardada
   e.respondWith(fetch(aqui, { cache: 'no-cache' }).then(r => { if (r.ok) { const c = r.clone(); caches.open(CAJA).then(x => x.put('./', c)); } return r; }).catch(() => caches.match('./', { cacheName: CAJA })));
+});
+// ───── Avisos ─────
+self.addEventListener('push', e => {
+  let m = {};
+  try { m = e.data.json(); } catch (x) {}
+  e.waitUntil(self.registration.showNotification(m.t || 'Comprobantes', { body: m.b || 'Abre la app para ver los detalles.', icon: 'icono-192.png', badge: 'insignia-96.png', tag: m.g || 'aviso', renotify: true }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => {
+    const a = l.find(c => new URL(c.url).pathname === new URL('./', self.location).pathname);
+    return a ? a.focus() : self.clients.openWindow('./');
+  }));
 });
 async function recibir(req) {
   try {

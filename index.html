@@ -60,7 +60,7 @@ label{display:grid;gap:4px;font-weight:600}
 const API = 'https://script.google.com/macros/s/AKfycbxumTXpYOMAWOWtiNtz89tKQWHFpMBLjr0pamoOp8_bIxLS-LTOk1xgLRru98adXvV4vw/exec';
 const P = new URLSearchParams(location.hash.slice(1)), PRUEBA = P.get('prueba') === '1';
 // La llave se recuerda en este celular para poder entrar desde el ícono. La del link que se acaba de abrir manda.
-const memo = { lee() { try { return localStorage.getItem('llave') || ''; } catch (e) { return ''; } }, pon(k) { try { localStorage.setItem('llave', k); } catch (e) {} } };
+const memo = { lee(q = 'llave') { try { return localStorage.getItem(q) || ''; } catch (e) { return ''; } }, pon(k, q = 'llave') { try { localStorage.setItem(q, k); } catch (e) {} } };
 let K = P.get('k') || memo.lee();
 const APP = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const v = document.getElementById('v'), inp = document.getElementById('archivo');
@@ -89,8 +89,63 @@ function inicio(aviso) {
   const falta = S.personas.filter(p => p.falta).length;
   pinta(`${aviso || ''}<h1>${!S.personas.length || falta ? 'Pagos a ' + esc(S.prov) : 'Todos los pagos están completos'}</h1>
   <div class="pila"><button type="button" class="gran" data-a="elegir">Subir comprobante</button><p class="nota">Captura, foto o PDF. No tienes que escribir nada. Puedes elegir varios a la vez.</p></div>
-  ${S.personas.length ? `<div>${S.personas.map(p => { const c = como(p); return `<div class="fila"><div><p class="m">${esc(p.nombre)}</p><p class="nota">${pesos(p.toca)}</p></div><span class="m ${c[1]}">${c[0]}</span></div>`; }).join('')}</div>` : '<p class="nota">Todavía no hay montos de este mes. Si ya pagaste, puedes subir tu comprobante desde ahora.</p>'}${vInstalar()}`);
+  ${S.personas.length ? `<div>${S.personas.map(p => { const c = como(p); return `<div class="fila"><div><p class="m">${esc(p.nombre)}</p><p class="nota">${pesos(p.toca)}</p></div><span class="m ${c[1]}">${c[0]}</span></div>`; }).join('')}</div>` : '<p class="nota">Todavía no hay montos de este mes. Si ya pagaste, puedes subir tu comprobante desde ahora.</p>'}${vInstalar()}${vAvisos()}`);
   enInicio = true;
+}
+// ───── Avisos al celular ─────
+let sus = null;   // el permiso de este celular, si ya lo dio
+const miAviso = () => { try { return JSON.parse(memo.lee('aviso')) || {}; } catch (e) { return {}; } };
+const puede = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function vAvisos() {
+  if (!APP || PRUEBA || !puede) return '';
+  const m = miAviso();
+  if (sus && m.id) return `<div class="inst"><p class="m">Avisos activados</p><p class="nota">Para ${esc(nombre(m.persona))}${m.todo ? ', y cada vez que alguien suba su comprobante' : ''}.</p><button type="button" class="ver" data-a="avisoCambia">Cambiar o quitar</button></div>`;
+  if (Notification.permission === 'denied') return '<div class="inst"><p class="m">Los avisos están bloqueados</p><p class="nota">Para activarlos, entra a los ajustes de tu celular, busca la app Comprobantes y permite las notificaciones.</p></div>';
+  return '<div class="inst"><p class="m">Entérate cuando te toque pagar</p><p class="nota">Te llega un aviso al celular, aunque la app esté cerrada.</p><button type="button" class="gran dos" data-a="avisoPide">Activar avisos</button></div>';
+}
+async function pedirPermiso() {
+  try { if (await Notification.requestPermission() !== 'granted') return inicio(caja('mal', 'No se activaron', 'Hace falta que permitas las notificaciones.')); } catch (e) { return inicio(); }
+  elegirAviso();
+}
+function elegirAviso() {
+  const m = miAviso();
+  pinta(`<h1>¿Quién eres?</h1><p>Te aviso solo de lo que te toca a ti.</p><div class="pila">${S.todos.map(p => `<button type="button" class="gran dos" data-aviso="${p.i}">${esc(p.nombre)}</button>`).join('')}</div>${sus && m.id ? '<button type="button" class="ver" data-a="avisoQuita">Quitar los avisos de este celular</button>' : ''}<button type="button" class="ver" data-a="inicio">Regresar</button>`);
+}
+function elegirTodo(i) {
+  pinta(`<h1>${esc(nombre(i))}, ¿de qué te aviso?</h1><div class="pila"><button type="button" class="gran" data-avisar="${i}">Solo de lo que me toca pagar</button><button type="button" class="gran dos" data-avisar="${i}" data-todo="1">También cuando alguien suba su comprobante</button></div><button type="button" class="ver" data-a="avisoCambia">Regresar</button>`);
+}
+async function activar(persona, todo) {
+  espera('Activando los avisos…');
+  try {
+    const reg = await navigator.serviceWorker.ready, llave = u8(S.vapid);
+    let s = await reg.pushManager.getSubscription();
+    if (s && b64u(s.options.applicationServerKey) !== S.vapid) { await s.unsubscribe(); s = null; }
+    s = s || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: llave });
+    const r = await srv('suscribir', { endpoint: s.endpoint, p256dh: b64u(s.getKey('p256dh')), auth: b64u(s.getKey('auth')), persona, todo, id: miAviso().id || '' });
+    sus = s; memo.pon(JSON.stringify({ id: r.id, persona, todo, fin: s.endpoint }), 'aviso');
+    inicio(caja('bien', 'Avisos activados', 'Te llegarán a este celular.'));
+  } catch (e) { inicio(caja('mal', 'No se pudieron activar', esc(e.message || e) + '.')); }
+}
+async function quitarAvisos() {
+  espera('Quitando los avisos…');
+  try { await srv('desuscribir', miAviso().id); if (sus) await sus.unsubscribe(); sus = null; memo.pon('', 'aviso'); inicio(caja('bien', 'Listo, ya no te llegarán avisos')); }
+  catch (e) { inicio(caja('mal', 'No se pudieron quitar', esc(e.message || e) + '.')); }
+}
+/** Al abrir: si el celular cambió su dirección, se vuelve a registrar solo. */
+async function revisarAvisos() {
+  if (!APP || PRUEBA || !puede) return;
+  try {
+    const reg = await navigator.serviceWorker.ready, m = miAviso();
+    sus = Notification.permission === 'granted' ? await reg.pushManager.getSubscription() : null;
+    if (m.id && (!sus || sus.endpoint !== m.fin) && Notification.permission === 'granted') {
+      sus = sus || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(S.vapid) });
+      const r = await srv('suscribir', { endpoint: sus.endpoint, p256dh: b64u(sus.getKey('p256dh')), auth: b64u(sus.getKey('auth')), persona: m.persona, todo: m.todo, id: m.id });
+      memo.pon(JSON.stringify({ ...m, id: r.id, fin: sus.endpoint }), 'aviso');
+    }
+  } catch (e) {}
+  if (enInicio) inicio();
 }
 function vInstalar() {
   if (APP || PRUEBA) return '';
@@ -141,7 +196,7 @@ async function siguiente(mas) {
   espera(total > 1 ? `Leyendo ${hechos.length + 1} de ${total}…` : 'Leyendo tu comprobante…');
   try {
     if (!act.x) act.x = await preparar(act.f);
-    Object.assign(act.x, mas || {}, { prueba: PRUEBA });
+    Object.assign(act.x, mas || {}, { prueba: PRUEBA, yo: miAviso().id || '' });
     const r = await srv('subir', act.x);
     if (['monto', 'persona', 'fecha'].includes(r.estado)) return preguntar(r);
     if (r.todo) S = r.todo;
@@ -206,6 +261,11 @@ document.addEventListener('click', ev => {
   const d = b.dataset;
   if (d.monto) return siguiente({ monto: Number(d.monto) });
   if (d.persona) return siguiente({ persona: d.persona });
+  if (d.aviso) return elegirTodo(Number(d.aviso));
+  if (d.avisar) return activar(Number(d.avisar), !!d.todo);
+  if (d.a === 'avisoPide') return pedirPermiso();
+  if (d.a === 'avisoCambia') return elegirAviso();
+  if (d.a === 'avisoQuita') return quitarAvisos();
   if (d.cambia) return corregir({ persona: d.cambia });
   if (d.a === 'elegir') { act = null; cambio = false; inp.value = ''; return inp.click(); }
   if (d.a === 'otraFoto') { cambio = true; inp.value = ''; return inp.click(); }
@@ -264,6 +324,7 @@ async function abrir() {
   const l = new URLSearchParams(location.search).get('compartido') ? await compartidos() : [];
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   if (l.length) empezar(l); else inicio();
+  revisarAvisos();
 }
 addEventListener('hashchange', () => location.reload());
 abrir();
