@@ -1,6 +1,6 @@
 // Guarda la pantalla para que la app abra rápido y recibe lo que se comparte desde otras apps.
 // Los datos nunca se guardan aquí: siempre se piden al script.
-const CAJA = 'pantalla-2', ENTRADA = 'compartidos';
+const CAJA = 'pantalla-3', ENTRADA = 'compartidos';
 const BASE = ['./', 'manifest.webmanifest', 'icono-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CAJA).then(c => c.addAll(BASE))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
