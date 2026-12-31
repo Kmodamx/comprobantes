@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Comprobantes</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#fff;color:#10182b;font:17px/1.45 'Hanken Grotesk',system-ui,sans-serif}
+button,input{font:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #ff9a3d;outline-offset:2px}
+h1,p{margin:0}
+.top{background:#14256b;color:#fff;font-weight:600}.top div,main{max-width:560px;margin:0 auto;padding:18px 20px}
+.prueba{background:#ffb265;color:#10182b;text-align:center;padding:8px 20px;font-weight:600}
+main{padding-top:24px;padding-bottom:48px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+h1{font-size:25px;line-height:1.2}
+.nota{color:#4b5468}.m{font-weight:600}.ok{color:#0b6b3a}.cred{color:#a34700}
+.gran{display:block;min-height:56px;width:100%;padding:12px 16px;border:0;border-radius:10px;background:#2f56e0;color:#fff;font-size:18px;font-weight:700;text-align:center;text-decoration:none}
+a.gran{display:flex;align-items:center;justify-content:center}
+.gran.dos{background:#fff;color:#10182b;border:1px solid #8791ab}
+.gran:disabled{opacity:.5;cursor:default}
+.ver{min-height:44px;padding:0;border:0;background:none;color:#1b3fc4;font-weight:600;text-decoration:underline;text-underline-offset:3px;text-align:left}
+.pila{display:grid;gap:10px}
+.fila{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:13px 0;border-bottom:1px solid #dfe3ec;font-variant-numeric:tabular-nums}
+.fila>:last-child{text-align:right;flex:none;max-width:55%}
+.par{display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums}.par b{text-align:right}
+.caja{padding:18px;border-radius:10px}.caja .t{font-size:24px;font-weight:700;line-height:1.2}
+.bien{background:#e7f5ec;color:#0b4d2a}.mal{background:#fff1e6;color:#7a3300}
+.barra{height:12px;border-radius:6px;overflow:hidden;background:#e6eaf5}.barra i{display:block;height:100%;background:#1f8a54}
+.gira{width:44px;height:44px;border:5px solid #dfe3ec;border-top-color:#2f56e0;border-radius:50%;animation:g 1s linear infinite}
+@keyframes g{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.gira{animation-duration:4s}}
+input[type=text]{width:100%;min-height:54px;padding:0 14px;border:1px solid #8791ab;border-radius:8px;font-size:20px}
+label{display:grid;gap:4px;font-weight:600}
+</style>
+</head>
+<body>
+<div class="top"><div id="titulo">Comprobantes</div></div>
+<div class="prueba" id="avisoPrueba" hidden>Modo de prueba: no se guarda nada</div>
+<main id="v" aria-live="polite"><p class="nota">Cargando…</p></main>
+<input type="file" id="archivo" accept="image/*,application/pdf" multiple hidden>
+<script>
+// Aquí no hay nombres, montos ni llaves: todo llega del script cuando el link trae la llave correcta.
+const API = 'https://script.google.com/macros/s/AKfycbxumTXpYOMAWOWtiNtz89tKQWHFpMBLjr0pamoOp8_bIxLS-LTOk1xgLRru98adXvV4vw/exec';
+const P = new URLSearchParams(location.hash.slice(1)), K = P.get('k') || '', PRUEBA = P.get('prueba') === '1';
+const v = document.getElementById('v'), inp = document.getElementById('archivo');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }), pesos = x => fmt.format(x);
+const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const dia = f => /^\d{4}-\d\d-\d\d$/.test(f) ? Number(f.slice(8)) + ' ' + MES[f.slice(5, 7) - 1] + ' ' + f.slice(0, 4) : 'no se alcanza a leer';
+// Sin cookies: no importa qué cuentas de Google tenga abiertas el celular
+async function srv(fn, ...a) {
+  let r;
+  try { r = await (await fetch(API, { method: 'POST', credentials: 'omit', body: JSON.stringify({ f: fn, k: K, a }) })).json(); }
+  catch (e) { throw new Error('no hubo respuesta; revisa tu internet e inténtalo otra vez'); }
+  if (r.e) throw new Error(r.e);
+  return r.v;
+}
+const yLista = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1];
+let S = { personas: [], todos: [], titulo: '', prov: '' }, cola = [], hechos = [], act = null;
+const nombre = i => (S.todos[i] || {}).nombre || '';
+const persona = i => S.personas.find(p => p.i === i);
+const pinta = h => { v.innerHTML = h; scrollTo(0, 0); };
+const caja = (cl, t, x) => `<div class="caja ${cl}"><p class="t">${t}</p>${x ? `<p style="margin-top:6px">${x}</p>` : ''}</div>`;
+const como = p => p.revisar && p.falta ? ['Por revisar', 'cred'] : !p.falta ? ['Completo', 'ok'] : p.lleva ? ['Faltan ' + pesos(p.falta), 'cred'] : ['Falta', 'cred'];
+
+function inicio(aviso) {
+  const falta = S.personas.filter(p => p.falta).length;
+  pinta(`${aviso || ''}<h1>${!S.personas.length || falta ? 'Pagos a ' + esc(S.prov) : 'Todos los pagos están completos'}</h1>
+  <div class="pila"><button type="button" class="gran" data-a="elegir">Subir comprobante</button><p class="nota">Captura, foto o PDF. No tienes que escribir nada. Puedes elegir varios a la vez.</p></div>
+  ${S.personas.length ? `<div>${S.personas.map(p => { const c = como(p); return `<div class="fila"><div><p class="m">${esc(p.nombre)}</p><p class="nota">${pesos(p.toca)}</p></div><span class="m ${c[1]}">${c[0]}</span></div>`; }).join('')}</div>` : '<p class="nota">Todavía no hay montos de este mes. Si ya pagaste, puedes subir tu comprobante desde ahora.</p>'}`);
+}
+const espera = t => pinta(`<div class="pila" style="justify-items:center;text-align:center;padding:48px 0"><div class="gira"></div><p class="m">${esc(t)}</p><p class="nota">Puede tardar unos segundos. No cierres la página.</p></div>`);
+
+// ───── Archivos ─────
+const base64 = b => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => mal(new Error('no pude abrir el archivo')); r.readAsDataURL(b); });
+/** Una foto muy pesada se achica antes de mandarla. */
+async function preparar(f) {
+  let tipo = f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : /\.png$/i.test(f.name) ? 'image/png' : /\.jpe?g$/i.test(f.name) ? 'image/jpeg' : ''), b = f, nom = f.name;
+  if (/^image\//.test(tipo) && (f.size > 3e6 || !/png|jpe?g|webp/.test(tipo))) {
+    try {
+      const im = await createImageBitmap(f), e = Math.min(1, 2600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * e); c.height = Math.round(im.height * e); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      const j = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .9)); if (j) { b = j; tipo = 'image/jpeg'; nom = nom.replace(/\.\w+$/, '') + '.jpg'; }
+    } catch (e) {}
+  }
+  return { nombre: nom, tipo, datos: await base64(b), texto: tipo === 'application/pdf' ? await Promise.race([textoPdf(f), new Promise(ok => setTimeout(ok, 12000, ''))]) : '' };
+}
+/** Los PDF del banco ya traen el texto: se lee directo, sin reconocer imágenes. Si algo falla, lo lee Google. */
+let lector;
+const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+async function textoPdf(f) {
+  try {
+    await (lector = lector || new Promise((ok, mal) => { const e = document.createElement('script'); e.src = PDFJS + 'pdf.min.js'; e.onload = ok; e.onerror = () => { lector = null; mal(); }; document.head.appendChild(e); }));
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([`importScripts('${PDFJS}pdf.worker.min.js')`], { type: 'text/javascript' }));
+    const d = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise, l = [];
+    for (let n = 1; n <= Math.min(3, d.numPages); n++) {
+      const t = (await (await d.getPage(n)).getTextContent()).items.filter(x => x.str.trim()).map(x => ({ s: x.str, x: x.transform[4], y: Math.round(x.transform[5]), fin: x.transform[4] + x.width, alto: Math.abs(x.transform[3]) || 10 })).sort((a, b) => Math.abs(b.y - a.y) > 3 ? b.y - a.y : a.x - b.x);
+      // Algunos PDF parten las palabras en pedazos («no» «v»): si van pegados, se juntan
+      let q = null; t.forEach(x => { l.push((!q ? '' : Math.abs(q.y - x.y) > 3 ? '\n' : x.x - q.fin < x.alto * .12 ? '' : ' ') + x.s); q = x; });
+      l.push('\n');
+    }
+    return l.join('');
+  } catch (e) { return ''; }
+}
+
+// ───── Subir: uno por uno; si falta un dato, pregunta y sigue ─────
+async function empezar(fs) {
+  cola = [...fs].slice(0, 12).map(f => ({ f })); hechos = []; siguiente();
+}
+async function siguiente(mas) {
+  if (!act) { act = cola.shift(); if (!act) return final(); }
+  const total = hechos.length + 1 + cola.length;
+  espera(total > 1 ? `Leyendo ${hechos.length + 1} de ${total}…` : 'Leyendo tu comprobante…');
+  try {
+    if (!act.x) act.x = await preparar(act.f);
+    Object.assign(act.x, mas || {}, { prueba: PRUEBA });
+    const r = await srv('subir', act.x);
+    if (['monto', 'persona', 'fecha'].includes(r.estado)) return preguntar(r);
+    if (r.todo) S = r.todo;
+    hechos.push({ ...r, archivo: act.f.name }); act = null; siguiente();
+  } catch (e) { pinta(`${caja('mal', 'No se pudo subir', esc(e.message || e) + '.')}<div class="pila"><button type="button" class="gran" data-a="reintentar">Intentar otra vez</button><button type="button" class="gran dos" data-a="saltar">Dejarlo</button></div>`); }
+}
+function preguntar(r) {
+  const cual = hechos.length + cola.length ? `<p class="nota" style="overflow-wrap:anywhere">${esc(act.f.name)}</p>` : '';
+  if (r.estado === 'monto') return pinta(`<h1>${r.montos.length > 1 ? '¿Cuál es el monto?' : 'No alcanzo a leer el monto'}</h1>${cual}<div class="pila">${r.montos.slice(0, 5).map(m => `<button type="button" class="gran dos" data-monto="${m}">${pesos(m)}</button>`).join('')}</div>
+    ${r.montos.length ? '' : '<p>Prueba con una captura más clara o con el PDF del banco.</p>'}<div class="pila">${r.montos.length ? '' : '<button type="button" class="gran" data-a="otraFoto">Elegir otra imagen</button>'}<label>O escribe el monto<input type="text" id="mMonto" inputmode="decimal" placeholder="Ej. 80,000.00"></label><button type="button" class="gran dos" data-a="montoMano">Usar este monto</button></div>`);
+  if (r.estado === 'persona') {
+    const l = S.todos.slice().sort((a, b) => (b.i === r.sugerida) - (a.i === r.sugerida));
+    return pinta(`<h1>¿De quién es este pago?</h1>${cual}<p>Leí ${pesos(r.monto)}${r.fecha ? ' del ' + dia(r.fecha) : ''}. ${r.conocida ? 'La cuenta es de una persona, pero el monto es justo el de otra.' : r.cuenta ? 'Es la primera vez que veo esta cuenta.' : 'No dice de quién es.'}</p><div class="pila">${l.map((p, n) => `<button type="button" class="gran${n || r.sugerida < 0 ? ' dos' : ''}" data-persona="${p.i}">${esc(p.nombre)}</button>`).join('')}</div>${r.cuenta && !r.conocida ? '<p class="nota">Toca el nombre y la próxima vez ya lo sé.</p>' : ''}`);
+  }
+  pinta(`<h1>¿Es el comprobante correcto?</h1>${cual}<p>Este dice ${dia(r.fecha)}, por ${pesos(r.monto)}.</p><div class="pila"><button type="button" class="gran" data-a="conforme">Sí, es el correcto</button><button type="button" class="gran dos" data-a="otraFoto">No, elegir otro</button></div>`);
+}
+
+// ───── Resultado ─────
+const faltan = () => S.personas.filter(p => p.falta);
+function mensaje() {
+  const ids = [...new Set(hechos.filter(r => r.estado === 'recibido').map(r => r.i))];
+  const l = ids.map(i => { const p = persona(i), s = hechos.filter(r => r.i === i && r.estado === 'recibido').reduce((a, r) => a + Math.round(r.leido.monto * 100), 0) / 100; return `${nombre(i)}: comprobante de ${pesos(s)}` + (!p ? '' : p.falta ? `, le faltan ${pesos(p.falta)}` : ', completo'); });
+  const f = faltan().filter(p => !ids.includes(p.i));
+  return 'Pagos a ' + S.prov + '\n' + l.join('\n') + (f.length ? '\n\nFaltan: ' + f.map(p => `${p.nombre} (${pesos(p.falta)})`).join(', ') : S.personas.length && !faltan().length ? '\n\nTodos los pagos están completos.' : '');
+}
+const botones = () => `<div class="pila">${!PRUEBA && hechos.some(r => r.estado === 'recibido') ? `<a class="gran" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(mensaje())}">Avisar al grupo</a>` : ''}<button type="button" class="gran dos" data-a="elegir">Subir otro</button><button type="button" class="ver" data-a="inicio">Ver cómo van todos</button></div>`;
+function final() {
+  if (!hechos.length) return inicio();
+  if (hechos.length > 1) return pinta(`<h1>${(n => n === 1 ? '1 comprobante recibido' : n + ' comprobantes recibidos')(hechos.filter(r => r.estado === 'recibido').length)}</h1><div>${hechos.map(r => {
+    const p = persona(r.i), t = r.estado === 'repetido' ? ['Ya estaba', 'nota'] : r.estado === 'archivo' ? ['No es imagen ni PDF, o pesa mucho', 'cred'] : r.revisar ? ['Por revisar', 'cred'] : PRUEBA ? ['Leído', 'ok'] : p ? como(p) : ['Recibido', 'ok'];
+    return `<div class="fila"><div><p class="m">${esc(r.estado === 'archivo' ? r.archivo : nombre(r.i))}</p><p class="nota">${r.estado === 'archivo' ? '' : pesos(r.leido ? r.leido.monto : r.monto) + (r.leido ? ', ' + dia(r.leido.fecha) : '')}</p></div><span class="m ${t[1]}">${t[0]}</span></div>`; }).join('')}</div>${botones()}`);
+  const r = hechos[0], p = persona(r.i);
+  if (r.estado === 'archivo') return pinta(`${caja('mal', 'Ese archivo no me sirve', 'Tiene que ser una captura, una foto o un PDF de menos de 12 MB.')}<button type="button" class="gran" data-a="elegir">Elegir otro</button>`);
+  if (r.estado === 'repetido') return pinta(`${caja('mal', 'Ese comprobante ya estaba', `Es el de ${esc(nombre(r.i))}, ${pesos(r.monto)}. No lo sumé otra vez.`)}${botones()}`);
+  const x = r.leido, det = [['Monto', pesos(x.monto)], ['De', nombre(r.i)], ['Fecha', dia(x.fecha)], ['Para', x.avante ? S.prov : 'No dice ' + S.prov], ['Cuenta', x.cuenta ? 'Termina en ' + x.cuenta : 'No se ve']];
+  const cab = PRUEBA ? caja('bien', 'Se leyó así', 'Es una prueba: no quedó guardado.')
+    : r.revisar ? caja('mal', 'Recibido, pero hay que revisarlo', 'No dice que sea para ' + esc(S.prov) + '. Se va a revisar antes de contarlo.')
+    : !p ? caja('bien', 'Recibido', `${esc(nombre(r.i))}, ${pesos(x.monto)}. Todavía no tiene un monto por pagar; quedó guardado para cuando lo tenga.`)
+    : p.falta ? caja('mal', 'Recibido, pero faltan ' + pesos(p.falta), `${esc(p.nombre)}, lleva ${pesos(p.lleva)} de ${pesos(p.toca)}`) + `<div class="barra"><i style="width:${Math.min(99, p.lleva / p.toca * 100)}%"></i></div>`
+    : caja('bien', 'Recibido, pago completo', `${esc(p.nombre)}, ${pesos(p.lleva)}${p.lleva - p.toca > 0.009 ? `. Son ${pesos(Math.round((p.lleva - p.toca) * 100) / 100)} de más.` : ''}`);
+  pinta(`${cab}<div class="pila"><p class="m">Lo que leí del comprobante</p>${det.map(d => `<div class="par"><span class="nota">${d[0]}</span><b>${esc(d[1])}</b></div>`).join('')}</div>${botones()}${r.id ? '<div><button type="button" class="ver" data-a="mal">Algo está mal</button></div>' : ''}`);
+}
+function algoMal() {
+  const r = hechos[0];
+  pinta(`<h1>¿Qué está mal?</h1><label>El monto<input type="text" id="cMonto" inputmode="decimal" value="${r.leido.monto.toFixed(2)}"></label><button type="button" class="gran" data-a="cMonto">Corregir el monto</button>
+  <p class="m">Es de otra persona</p><div class="pila">${S.todos.filter(p => p.i !== r.i).map(p => `<button type="button" class="gran dos" data-cambia="${p.i}">${esc(p.nombre)}</button>`).join('')}</div>
+  <div class="pila"><button type="button" class="gran dos" data-a="cQuitar">Me equivoqué de archivo, quítalo</button><button type="button" class="ver" data-a="volver">Todo está bien, regresar</button></div><p class="cred" id="cMsg" role="status"></p>`);
+}
+async function corregir(c) {
+  const r = hechos[0]; espera('Guardando…');
+  try {
+    S = await srv('corregir', r.id, c);
+    if (c.quitar) { hechos = []; return inicio(caja('bien', 'Listo, lo quité')); }
+    if (c.monto !== undefined) r.leido.monto = c.monto; else r.i = Number(c.persona);
+    final();
+  } catch (e) { algoMal(); document.getElementById('cMsg').textContent = 'No se pudo: ' + (e.message || e); }
+}
+const numero = id => { const s = document.getElementById(id).value.replace(/[^\d.]/g, ''), x = parseFloat(s); return isFinite(x) && x > 0 ? Math.round(x * 100) / 100 : 0; };
+let cambio = false;   // «elegir otro» cambia solo el archivo que se está preguntando
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.monto) return siguiente({ monto: Number(d.monto) });
+  if (d.persona) return siguiente({ persona: d.persona });
+  if (d.cambia) return corregir({ persona: d.cambia });
+  if (d.a === 'elegir') { act = null; cambio = false; inp.value = ''; return inp.click(); }
+  if (d.a === 'otraFoto') { cambio = true; inp.value = ''; return inp.click(); }
+  if (d.a === 'montoMano') { const m = numero('mMonto'); if (!m) return document.getElementById('mMonto').focus(); return siguiente({ monto: m }); }
+  if (d.a === 'conforme') return siguiente({ conforme: true });
+  if (d.a === 'reintentar') return siguiente();
+  if (d.a === 'saltar') { act = null; return siguiente(); }
+  if (d.a === 'inicio') { hechos = []; espera('Cargando…'); return srv('estado').then(s => { S = s; inicio(); }).catch(() => inicio()); }
+  if (d.a === 'mal') return algoMal();
+  if (d.a === 'volver') return final();
+  if (d.a === 'cQuitar') return corregir({ quitar: true });
+  if (d.a === 'cMonto') { const m = numero('cMonto'); if (!m) return document.getElementById('cMonto').focus(); return corregir({ monto: m }); }
+});
+inp.addEventListener('change', () => {
+  if (!inp.files.length) return;
+  if (cambio) { const [f, ...mas] = inp.files; act = { f }; cola.unshift(...mas.map(f => ({ f }))); cambio = false; return siguiente(); }
+  empezar(inp.files);
+});
+document.getElementById('avisoPrueba').hidden = !PRUEBA;
+if (!K) pinta(caja('mal', 'Al link le falta una parte', 'Ábrelo directo desde el mensaje del grupo.'));
+else srv('estado').then(s => { S = s; document.getElementById('titulo').textContent = s.titulo; inicio(); }).catch(e => pinta(caja('mal', 'No se pudo abrir', esc(e.message || e) + '.')));
+</script>
+</body>
+</html>
