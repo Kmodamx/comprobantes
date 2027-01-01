@@ -72,12 +72,16 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const fmt = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }), pesos = x => fmt.format(x);
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const dia = f => /^\d{4}-\d\d-\d\d$/.test(f) ? Number(f.slice(8)) + ' ' + MES[f.slice(5, 7) - 1] + ' ' + f.slice(0, 4) : 'no se alcanza a leer';
+// Cada celular crea su propia llave; el link solo sirve para pedir entrar
+const azar = n => [...crypto.getRandomValues(new Uint8Array(n))].map(x => x.toString(16).padStart(2, '0')).join('');
+let CEL = memo.lee('celular'); if (!/^c[0-9a-f]{16}\.[0-9a-f]{48}$/.test(CEL)) { CEL = 'c' + azar(8) + '.' + azar(24); memo.pon(CEL, 'celular'); }
 // Sin cookies: no importa qué cuentas de Google tenga abiertas el celular
 async function srv(fn, ...a) {
   let r;
-  try { r = await (await fetch(API, { method: 'POST', credentials: 'omit', body: JSON.stringify({ f: fn, k: K, a }) })).json(); }
+  try { r = await (await fetch(API, { method: 'POST', credentials: 'omit', body: JSON.stringify({ f: fn, k: K, c: CEL, a }) })).json(); }
   catch (e) { throw new Error('no hubo respuesta; revisa tu internet e inténtalo otra vez'); }
-  if (r.e) throw new Error(r.e);
+  if (r.x && r.x !== 'viejo' && !['estado', 'entrar'].includes(fn)) { location.reload(); return new Promise(() => {}); }   // lo desvincularon con la app abierta
+  if (r.e) throw Object.assign(new Error(r.e), { x: r.x });
   return r.v;
 }
 const yLista = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1];
@@ -310,6 +314,8 @@ document.addEventListener('click', ev => {
   if (d.a === 'elegir') { act = null; cambio = false; inp.value = ''; return inp.click(); }
   if (d.a === 'otraFoto') { cambio = true; inp.value = ''; return inp.click(); }
   if (d.a === 'montoMano') { const m = numero('mMonto'); if (!m) return document.getElementById('mMonto').focus(); return siguiente({ monto: m }); }
+  if (d.soy) { espera('Pidiendo entrar…'); return entrar(Number(d.soy)); }
+  if (d.a === 'quien') return quienEres();
   if (d.a === 'usarLink') return usarLink();
   if (d.a === 'abrir') return abrir();
   if (d.a === 'instalar') { const i = instalar; instalar = null; i.prompt(); return i.userChoice.then(() => { if (enInicio) inicio(); }); }
@@ -351,10 +357,47 @@ async function compartidos() {
     return l;
   } catch (e) { return []; }
 }
+// ───── Pedir entrar ─────
+let quien = '', gente = [], esperando = 0;
+async function equipo() {
+  if (IOS) return /iPad|Mac/.test(navigator.userAgent) ? 'iPad' : 'iPhone';
+  let m = ''; try { m = (await navigator.userAgentData.getHighEntropyValues(['model'])).model || ''; } catch (e) {}
+  return /Android/.test(navigator.userAgent) ? ('Android ' + m).trim() : 'Computadora';
+}
+/** i: la persona elegida; sin ella solo revisa si este celular ya puede entrar. */
+async function entrar(i) {
+  clearTimeout(esperando);
+  let r;
+  try { r = await srv('entrar', { i, equipo: await equipo(), aviso: miAviso().id || '' }); }
+  catch (e) {
+    if (/ya no sirve/.test(e.message)) return pedirLink(caja('mal', 'Este link ya cambió', 'Abre el nuevo desde el grupo o pégalo aquí.'));
+    return pinta(caja('mal', 'No se pudo pedir', esc(e.message || e) + '.') + '<button type="button" class="gran" data-a="abrir">Intentar otra vez</button>');
+  }
+  memo.pon(K); if (IOS && !APP && !P.get('k')) history.replaceState(null, '', location.pathname + '#k=' + K);
+  if (r.estado === 'activo') return abrir();
+  quien = r.quien; gente = r.todos;
+  if (r.estado === 'espera') return enEspera();
+  if (r.estado === 'fuera') { memo.pon('', 'aviso'); try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (e) {} return pinta(`${caja('mal', 'Este celular no tiene acceso', `Si es tuyo, vuelve a pedirlo. ${esc(quien)} tiene que autorizarte.`)}<button type="button" class="gran" data-a="quien">Pedir entrar</button>`); }
+  if (IOS && !APP) return pinta(`<h1>Primero ponla en tu inicio</h1><p>En Safari, toca el botón de compartir y luego «Agregar a inicio». Después ábrela desde ese ícono y pide entrar ahí.</p><button type="button" class="ver" data-a="quien">Prefiero usarla solo en Safari</button>`);
+  quienEres();
+}
+const quienEres = () => pinta(`<div><h1>¿Quién eres?</h1><p style="margin-top:6px">Solo se hace una vez en este celular. ${esc(quien)} te autoriza y entras.</p></div><div class="pila">${gente.map(p => `<button type="button" class="gran dos" data-soy="${p.i}">${esc(p.nombre)}</button>`).join('')}</div>`);
+/** Mientras autorizan se revisa solo, unos minutos. */
+function enEspera(n = 0) {
+  if (!n) pinta(`${caja('bien', 'Ya le avisamos a ' + esc(quien), 'En cuanto te autorice, la app se abre sola. Si te urge, mándale un mensaje.')}<button type="button" class="gran dos" data-a="abrir">Revisar ahora</button>`);
+  clearTimeout(esperando);
+  esperando = setTimeout(async () => {
+    if (!document.hidden) try { await srv('estado'); return abrir(); } catch (e) { if (e.x && e.x !== 'espera') return abrir(); }
+    if (n < 90) enEspera(n + 1);
+  }, 7000);
+}
 async function abrir() {
+  clearTimeout(esperando);
   if (!K) return pedirLink();
   try { S = await srv('estado'); }
   catch (e) {
+    if (e.x === 'espera' && quien) return enEspera();
+    if (e.x && e.x !== 'viejo') return entrar();
     const mala = /ya no sirve/.test(e.message);
     return mala ? pedirLink(caja('mal', 'Este link ya cambió', 'Abre el nuevo desde el grupo o pégalo aquí.')) : pinta(caja('mal', 'No se pudo abrir', esc(e.message || e) + '.') + '<button type="button" class="gran" data-a="abrir">Intentar otra vez</button>');
   }
